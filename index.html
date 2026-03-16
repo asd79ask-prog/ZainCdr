@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+
+<meta charset="UTF-8">
+<title>تحليل سجلات زين</title>
+
+<script src="https://cdn.jsdelivr.net/npm/xlsx/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf"></script>
+
+<style>
+
+body{
+font-family:Tahoma;
+background:#f2f2f2;
+padding:20px;
+}
+
+h2{
+margin-top:40px;
+}
+
+.card{
+background:white;
+padding:20px;
+margin-bottom:20px;
+border-radius:10px;
+box-shadow:0 2px 6px rgba(0,0,0,0.1);
+}
+
+table{
+width:100%;
+border-collapse:collapse;
+margin-top:10px;
+}
+
+th,td{
+border:1px solid #ddd;
+padding:8px;
+text-align:center;
+}
+
+th{
+background:#f7f7f7;
+}
+
+button{
+padding:10px 20px;
+margin:10px;
+cursor:pointer;
+}
+
+</style>
+
+</head>
+
+<body>
+
+<h1>تحليل سجلات مكالمات زين</h1>
+
+<div class="card">
+
+<h3>رفع الملفات</h3>
+
+<label>ملف سجل المكالمات</label>
+<input type="file" id="cdrFile">
+
+<br><br>
+
+<label>ملف IMEI</label>
+<input type="file" id="imeiFile">
+
+<br><br>
+
+<button onclick="analyze()">تحليل البيانات</button>
+
+</div>
+
+<div class="card">
+
+<h2>ملخص الاستخدام</h2>
+
+<p id="callsCount"></p>
+<p id="smsCount"></p>
+<p id="dataCount"></p>
+
+</div>
+
+<div class="card">
+
+<h2>أكثر الأرقام اتصالاً</h2>
+
+<table id="topNumbers">
+<thead>
+<tr>
+<th>#</th>
+<th>الرقم</th>
+<th>عدد المكالمات</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+
+</div>
+
+<div class="card">
+
+<h2>أكثر المواقع استخداماً</h2>
+
+<table id="topSites">
+<thead>
+<tr>
+<th>#</th>
+<th>الموقع</th>
+<th>عدد السجلات</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+
+</div>
+
+<div class="card">
+
+<h2>IMEI المشتركة</h2>
+
+<table id="imeiTable">
+<thead>
+<tr>
+<th>#</th>
+<th>IMEI</th>
+<th>الأرقام</th>
+</tr>
+</thead>
+<tbody></tbody>
+</table>
+
+</div>
+
+<div class="card">
+
+<h2>مخطط الشبكة</h2>
+
+<canvas id="networkChart"></canvas>
+
+</div>
+
+<div class="card">
+
+<button onclick="exportExcel()">تصدير Excel</button>
+<button onclick="exportPDF()">تصدير PDF</button>
+
+</div>
+
+<script>
+
+let cdrData=[]
+let imeiData=[]
+
+function analyze(){
+
+readCDR()
+readIMEI()
+
+setTimeout(processData,1000)
+
+}
+
+function readCDR(){
+
+let file=document.getElementById("cdrFile").files[0]
+
+let reader=new FileReader()
+
+reader.onload=function(e){
+
+let data=new Uint8Array(e.target.result)
+let workbook=XLSX.read(data,{type:'array'})
+let sheet=workbook.Sheets[workbook.SheetNames[0]]
+cdrData=XLSX.utils.sheet_to_json(sheet)
+
+}
+
+reader.readAsArrayBuffer(file)
+
+}
+
+function readIMEI(){
+
+let file=document.getElementById("imeiFile").files[0]
+
+let reader=new FileReader()
+
+reader.onload=function(e){
+
+let data=new Uint8Array(e.target.result)
+let workbook=XLSX.read(data,{type:'array'})
+let sheet=workbook.Sheets[workbook.SheetNames[0]]
+imeiData=XLSX.utils.sheet_to_json(sheet)
+
+}
+
+reader.readAsArrayBuffer(file)
+
+}
+
+function processData(){
+
+let calls=0
+let sms=0
+let data=0
+
+let numbers={}
+let sites={}
+let imeis={}
+
+cdrData.forEach(r=>{
+
+let type=r.CALL_TYPE
+
+if(type=="001"||type=="002") calls++
+
+if(type=="030"||type=="031") sms++
+
+if(type=="050") data++
+
+let number=r["Called Number"]
+
+if(number){
+
+number=number.toString().replace("964","")
+
+numbers[number]=(numbers[number]||0)+1
+
+}
+
+let site=r["Call Location"]
+
+if(site){
+
+sites[site]=(sites[site]||0)+1
+
+}
+
+})
+
+imeiData.forEach(r=>{
+
+let imei=r["Calling IMEI"]
+
+if(!imei) return
+
+if(!imeis[imei]) imeis[imei]=new Set()
+
+let num=r["Calling Number"]
+
+if(num){
+
+num=num.toString().replace("964","")
+imeis[imei].add(num)
+
+}
+
+})
+
+document.getElementById("callsCount").innerHTML="المكالمات: "+calls
+document.getElementById("smsCount").innerHTML="الرسائل: "+sms
+document.getElementById("dataCount").innerHTML="الإنترنت: "+data
+
+fillTable("topNumbers",numbers)
+fillTable("topSites",sites)
+fillIMEITable(imeis)
+
+drawChart(numbers)
+
+}
+
+function fillTable(id,data){
+
+let tbody=document.querySelector("#"+id+" tbody")
+tbody.innerHTML=""
+
+let sorted=Object.entries(data).sort((a,b)=>b[1]-a[1]).slice(0,10)
+
+sorted.forEach((x,i)=>{
+
+let tr=document.createElement("tr")
+
+tr.innerHTML="<td>"+(i+1)+"</td><td>"+x[0]+"</td><td>"+x[1]+"</td>"
+
+tbody.appendChild(tr)
+
+})
+
+}
+
+function fillIMEITable(data){
+
+let tbody=document.querySelector("#imeiTable tbody")
+
+tbody.innerHTML=""
+
+let i=1
+
+for(let imei in data){
+
+let nums=[...data[imei]].join(",")
+
+let tr=document.createElement("tr")
+
+tr.innerHTML="<td>"+i+"</td><td>"+imei+"</td><td>"+nums+"</td>"
+
+tbody.appendChild(tr)
+
+i++
+
+}
+
+}
+
+function drawChart(numbers){
+
+let labels=[]
+let values=[]
+
+Object.entries(numbers).slice(0,5).forEach(x=>{
+
+labels.push(x[0])
+values.push(x[1])
+
+})
+
+new Chart(document.getElementById("networkChart"),{
+
+type:'bar',
+
+data:{
+labels:labels,
+datasets:[{
+label:'عدد الاتصالات',
+data:values
+}]
+}
+
+})
+
+}
+
+function exportExcel(){
+
+let wb=XLSX.utils.book_new()
+
+let ws=XLSX.utils.json_to_sheet(cdrData)
+
+XLSX.utils.book_append_sheet(wb,ws,"CDR")
+
+XLSX.writeFile(wb,"zain_analysis.xlsx")
+
+}
+
+function exportPDF(){
+
+let {jsPDF}=window.jspdf
+
+let doc=new jsPDF()
+
+doc.text("تقرير تحليل سجلات زين",20,20)
+
+doc.save("zain_report.pdf")
+
+}
+
+</script>
+
+</body>
+</html>
